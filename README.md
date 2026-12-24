@@ -2,7 +2,7 @@
 
 An interactive web GIS application that helps University of Waterloo students explore the locations of student membership offers. The project combines a Python data-processing pipeline with a Leaflet map and searchable offer directory.
 
-**[Open the live demo](https://henryy842.github.io/WusaMembershipScraper/?v=20261224-1)** · [Local setup](SETUP.md)
+**[Open the live demo](https://henryy842.github.io/WusaMembershipScraper/?v=20d39ef)** · [Local setup](SETUP.md)
 
 The public demo uses fictional offers. No WUSA account, API key, or installation is required.
 
