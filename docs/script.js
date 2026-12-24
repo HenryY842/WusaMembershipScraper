@@ -11,12 +11,13 @@ L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
     attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>',
 }).addTo(map);
 
-let selectedCategory = 'IN_PERSON';
+let selectedCategory = 'BOTH';
+let query = '';
+let claimFilter = 'ALL';
 let allOffers = [];
 let offerMarkers = [];
 let markersByCoordinates = new Map();
 let userMarker, accuracyCircle;
-let offersLoaded = false;
 
 function element(tag, className, text) {
     const node = document.createElement(tag);
@@ -42,17 +43,32 @@ const userLocationIcon = L.icon({
     tooltipAnchor: [0, -12],
 });
 
-if (navigator.geolocation) {
-    navigator.geolocation.watchPosition((position) => {
+const locationButton = document.getElementById('locate-user');
+const locationStatus = document.getElementById('location-status');
+if (!navigator.geolocation) {
+    locationButton.disabled = true;
+    locationButton.title = 'Location is unavailable in this browser';
+}
+locationButton.addEventListener('click', () => {
+    if (!navigator.geolocation) return;
+    locationButton.disabled = true;
+    locationStatus.hidden = false;
+    locationStatus.textContent = 'Finding your location…';
+    navigator.geolocation.getCurrentPosition((position) => {
         const { latitude, longitude, accuracy } = position.coords;
         if (userMarker) { map.removeLayer(userMarker); map.removeLayer(accuracyCircle); }
         userMarker = L.marker([latitude, longitude], {
             icon: userLocationIcon, title: 'Your location', alt: 'Your location', zIndexOffset: 1000,
         }).addTo(map).bindTooltip(element('span', '', 'Your location'));
         accuracyCircle = L.circle([latitude, longitude], { radius: accuracy, color: '#4285f4', fillOpacity: 0.06, weight: 1 }).addTo(map);
-        if (!offersLoaded && !offerMarkers.length) map.fitBounds(accuracyCircle.getBounds());
-    }, (error) => console.info('User location unavailable; student offers remain visible.', error.code));
-}
+        map.fitBounds(accuracyCircle.getBounds(), { maxZoom: 16, padding: [30, 30] });
+        locationStatus.hidden = true;
+        locationButton.disabled = false;
+    }, () => {
+        locationStatus.textContent = 'Location unavailable. You can still explore all offers.';
+        locationButton.disabled = false;
+    }, { timeout: 10000 });
+});
 
 function conciseAddress(place) {
     const address = place.address_details || {};
@@ -69,7 +85,7 @@ function safeLink(value) {
     } catch { return null; }
 }
 function sourceLinks(offer, destination) {
-    const links = [...new Set(offer.links || [])].map(safeLink).filter(Boolean);
+    const links = [...new Set(Array.isArray(offer.links) ? offer.links : [])].map(safeLink).filter(Boolean);
     for (const url of links) {
         const wrapper = element('div', 'source-wrapper');
         const poster = /download_file|\.(pdf|png|jpe?g|webp)$/i.test(url.pathname);
@@ -86,14 +102,14 @@ function focusPlace(place) {
     map.setView([place.lat, place.lon], 17);
     markersByCoordinates.get(coordinateKey(place))?.openPopup();
     const reducedMotion = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-    document.querySelector('.map-frame').scrollIntoView({ behavior: reducedMotion ? 'auto' : 'smooth', block: 'start' });
+    if (window.matchMedia('(max-width: 850px)').matches) document.querySelector('.map-frame').scrollIntoView({ behavior: reducedMotion ? 'auto' : 'smooth', block: 'start' });
 }
 function renderDestination(offer, destination) {
-    if (selectedCategory === 'ONLINE' || offer.classification?.category === 'ONLINE') {
+    if (offer.classification?.category === 'ONLINE') {
         sourceLinks(offer, destination);
         return;
     }
-    const places = offer.geocoded_locations || [];
+    const places = Array.isArray(offer.geocoded_locations) ? offer.geocoded_locations : [];
     for (const place of places) {
         const block = element('div', 'destination-place');
         const line = element('p', 'address-line');
@@ -112,7 +128,9 @@ function renderDestination(offer, destination) {
         destination.append(block);
     }
     if (!places.length) {
-        const found = offer.classification?.addresses || offer.classification?.locations || [];
+        const addresses = offer.classification?.addresses;
+        const locations = offer.classification?.locations;
+        const found = Array.isArray(addresses) && addresses.length ? addresses : Array.isArray(locations) ? locations : [];
         for (const address of found) destination.append(element('p', 'address-line', address));
         destination.append(element('p', 'lookup-message', found.length ? 'Map location not confirmed.' : 'Address not listed.'));
     }
@@ -128,6 +146,31 @@ function offerClaimed(offer) {
     if (['no', 'false', 'unclaimed', '0'].includes(value)) return false;
     return null;
 }
+function redemptionLabel(category) {
+    return { ONLINE: 'Online', IN_PERSON: 'In person', BOTH: 'Both' }[category] || 'Unclassified';
+}
+function isCategoryMatch(offer, category) {
+    const type = offer.classification?.category;
+    return category === 'BOTH' || type === category || type === 'BOTH';
+}
+function matchingSearch(offer) {
+    const words = query.trim().toLowerCase().split(/\s+/).filter(Boolean);
+    if (!words.length) return true;
+    const locations = Array.isArray(offer.geocoded_locations) ? offer.geocoded_locations : [];
+    const text = [
+        offer.title, ...(Array.isArray(offer.details) ? offer.details : []),
+        redemptionLabel(offer.classification?.category),
+        ...locations.filter(Boolean).flatMap(place => [place.address, place.display_name, conciseAddress(place)]),
+        ...(Array.isArray(offer.classification?.locations) ? offer.classification.locations : []),
+        ...(Array.isArray(offer.classification?.addresses) ? offer.classification.addresses : [])
+    ].filter(Boolean).join(' ').toLowerCase();
+    return words.every(word => text.includes(word));
+}
+function matchingClaim(offer) {
+    const claim = offerClaimed(offer);
+    return claimFilter === 'ALL' || (claimFilter === 'CLAIMED' && claim === true)
+        || (claimFilter === 'UNCLAIMED' && claim === false) || (claimFilter === 'UNKNOWN' && claim === null);
+}
 function renderOfferList(offers) {
     const list = document.getElementById('offer-locations');
     list.replaceChildren();
@@ -135,26 +178,30 @@ function renderOfferList(offers) {
         const row = element('li', 'offer-row');
         const info = element('div', 'offer-info');
         const copy = element('div', 'offer-copy');
-        const details = Array.isArray(offer.details) ? offer.details : [];
-        copy.append(element('strong', 'offer-name', offer.title));
-        const description = details.filter((detail) => !/^(Category|Expires|Claimed):/i.test(detail)).join(' ');
-        copy.append(element('p', 'offer-description', description || 'See the offer for full details and redemption instructions.'));
-        const expiry = details.find((detail) => detail.startsWith('Expires:'));
-        if (expiry) copy.append(element('p', 'offer-expiry', 'Until ' + expiry.replace(/^Expires:\s*/, '')));
+        const details = (Array.isArray(offer.details) ? offer.details : []).filter(detail => typeof detail === 'string');
+        const type = offer.classification?.category;
+        const meta = element('div', 'offer-meta');
+        meta.append(element('span', 'offer-type ' + ({ ONLINE: 'is-online', IN_PERSON: 'is-in-person', BOTH: 'is-both' }[type] || ''), redemptionLabel(type)));
         const claimed = offerClaimed(offer);
         if (claimed !== null) {
-            const label = claimed ? 'Already claimed' : 'Not claimed';
-            copy.append(element('p', `offer-claim-status ${claimed ? 'is-claimed' : 'is-available'}`, label));
+            meta.append(element('span', `offer-claim-status ${claimed ? 'is-claimed' : 'is-available'}`, claimed ? 'Already claimed' : 'Not claimed'));
         }
+        copy.append(meta, element('strong', 'offer-name', offer.title));
+        const description = details.filter(detail => !/^(Category|Expires|Claimed):/i.test(detail)).join(' ');
+        copy.append(element('p', 'offer-description', description || 'See the offer for full details and redemption instructions.'));
+        const expiry = details.find(detail => /^Expires:/i.test(detail));
+        if (expiry) copy.append(element('p', 'offer-expiry', 'Until ' + expiry.replace(/^Expires:\s*/i, '')));
         info.append(copy);
         const destination = element('div', 'offer-destination');
         renderDestination(offer, destination);
         row.append(info, destination);
         list.append(row);
     });
+    document.getElementById('result-count').textContent = `${offers.length} of ${allOffers.length}`;
+    document.getElementById('empty-message').textContent = 'Try changing your search or filters.';
     document.getElementById('offers-empty').hidden = offers.length !== 0;
 }
-function addPins(offers) {
+function addPins(offers, fit = true) {
     for (const pin of offerMarkers) map.removeLayer(pin);
     offerMarkers = [];
     markersByCoordinates = new Map();
@@ -162,7 +209,7 @@ function addPins(offers) {
     let mappedOffers = 0;
     let unresolved = 0;
     for (const offer of offers) {
-        const places = selectedCategory === 'ONLINE' ? [] : offer.geocoded_locations || [];
+        const places = Array.isArray(offer.geocoded_locations) ? offer.geocoded_locations : [];
         if (places.some(isMapped)) mappedOffers += 1;
         if (!places.length) unresolved += 1;
         for (const place of places) {
@@ -195,9 +242,19 @@ function addPins(offers) {
     }
     document.getElementById('show-offers').disabled = !offerMarkers.length;
     const status = document.getElementById('map-status');
-    if (selectedCategory === 'ONLINE') status.textContent = `${offers.length} online ${offers.length === 1 ? 'offer' : 'offers'}.`;
-    else status.textContent = `${mappedOffers}/${offers.length} offers mapped across ${groups.size} ${groups.size === 1 ? 'location' : 'locations'}.` + (unresolved ? ` ${unresolved} ${unresolved === 1 ? 'location needs' : 'locations need'} an address or match review.` : '');
-    showOfferLocations();
+    status.textContent = offers.length
+        ? `${mappedOffers} of ${offers.length} location-based offers mapped.` + (unresolved ? ` ${unresolved} ${unresolved === 1 ? 'location needs' : 'locations need'} review.` : '')
+        : 'No matching in-person offers to display on the map.';
+    document.getElementById('stat-mapped').textContent = mappedOffers;
+    document.getElementById('stat-locations').textContent = groups.size;
+    if (fit) showOfferLocations();
+}
+function renderFiltered(fit = true) {
+    const offers = allOffers.filter(offer => isCategoryMatch(offer, selectedCategory) && matchingSearch(offer) && matchingClaim(offer));
+    const physicalOffers = offers.filter(offer => ['IN_PERSON', 'BOTH'].includes(offer.classification?.category));
+    addPins(physicalOffers, fit);
+    renderOfferList(offers);
+    document.getElementById('stat-offers').textContent = offers.length;
 }
 function selectCategory(category) {
     if (!categoryInfo[category]) return;
@@ -208,16 +265,38 @@ function selectCategory(category) {
         tab.tabIndex = active ? 0 : -1;
     }
     document.getElementById('offers-panel').setAttribute('aria-labelledby', `tab-${category}`);
-    if (category === 'BOTH') {
-        const physicalOffers = allOffers.filter((offer) => ['IN_PERSON', 'BOTH'].includes(offer.classification?.category));
-        addPins(physicalOffers);
-        renderOfferList(allOffers);
-    } else {
-        const offers = allOffers.filter((offer) => offer.classification?.category === category);
-        addPins(offers);
-        renderOfferList(offers);
-    }
+    renderFiltered();
 }
+const searchInput = document.getElementById('offer-search');
+const clearSearch = document.getElementById('clear-search');
+const claimSelect = document.getElementById('claim-filter');
+searchInput.addEventListener('input', () => {
+    query = searchInput.value;
+    clearSearch.hidden = !query;
+    renderFiltered(false);
+});
+clearSearch.addEventListener('click', () => {
+    searchInput.value = '';
+    query = '';
+    clearSearch.hidden = true;
+    renderFiltered();
+    searchInput.focus();
+});
+claimSelect.addEventListener('change', () => {
+    claimFilter = claimSelect.value;
+    renderFiltered();
+});
+function resetFilters() {
+    query = '';
+    searchInput.value = '';
+    clearSearch.hidden = true;
+    claimFilter = 'ALL';
+    claimSelect.value = 'ALL';
+}
+document.getElementById('reset-filters').addEventListener('click', () => {
+    resetFilters();
+    selectCategory('BOTH');
+});
 const tabs = [...document.querySelectorAll('[data-category]')];
 for (const tab of tabs) {
     tab.addEventListener('click', () => selectCategory(tab.dataset.category));
@@ -240,17 +319,25 @@ function validateOfferFile(data) {
     if (data.offers.some((offer) => !offer || typeof offer !== 'object' || typeof offer.title !== 'string')) {
         throw new Error('Each offer needs a title.');
     }
+    if (data.offers.some(offer => Array.isArray(offer.geocoded_locations)
+        && offer.geocoded_locations.some(place => !place || typeof place !== 'object'))) {
+        throw new Error('Location records must be objects.');
+    }
     return data.offers;
 }
 function showOffers(data, sourceLabel) {
     allOffers = validateOfferFile(data);
+    resetFilters();
     for (const count of document.querySelectorAll('[data-count]')) {
         count.textContent = count.dataset.count === 'BOTH'
             ? allOffers.length
-            : allOffers.filter((offer) => offer.classification?.category === count.dataset.count).length;
+            : allOffers.filter((offer) => isCategoryMatch(offer, count.dataset.count)).length;
     }
     document.getElementById('data-source-status').textContent = sourceLabel;
-    offersLoaded = true;
+    document.getElementById('data-description').textContent = sourceLabel === 'Demo data'
+        ? 'Exploring fictional sample offers. Import a JSON file to view your own offers.'
+        : 'Exploring your locally imported file. Your data has not been uploaded.';
+
     selectCategory(selectedCategory);
 }
 async function loadDemo() {
@@ -259,13 +346,13 @@ async function loadDemo() {
         if (!response.ok) throw new Error(`Demo data HTTP ${response.status}`);
         const data = await response.json();
         validateOfferFile(data);
-        selectedCategory = 'IN_PERSON';
+        selectedCategory = 'BOTH';
         showOffers(data, 'Demo data');
     } catch (error) {
         document.getElementById('map-status').textContent = 'Demo offers could not be loaded.';
         document.getElementById('data-source-status').textContent = 'Could not load demo data';
         const empty = document.getElementById('offers-empty');
-        empty.textContent = location.protocol === 'file:' ? 'Open this page through a local web server to load the demo file.' : 'Refresh the page to try again.';
+        document.getElementById('empty-message').textContent = location.protocol === 'file:' ? 'Open this page through a local web server to load the demo file.' : 'Refresh the page to try again.';
         empty.hidden = false;
         console.error(error);
     }
