@@ -63,6 +63,91 @@ def edge_page(browser, width, height):
                 process.wait(timeout=5)
 
 class MapTests(unittest.TestCase):
+    def test_initial_demo_and_import_with_optional_description(self):
+        browser = os.environ.get('WUSA_CHROMIUM_BROWSER') or shutil.which('msedge') or 'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe'
+        if not Path(browser).exists():
+            self.skipTest('Microsoft Edge is not installed')
+        website = Path(__file__).resolve().parents[2] / 'docs'
+        demo = json.loads((website / 'demo-rewards.json').read_text(encoding='utf-8-sig'))
+        stub = '''
+            window.testErrors = [];
+            window.addEventListener('error', event => window.testErrors.push(event.message));
+            console.error = error => window.testErrors.push(String(error));
+            window.L = {
+                map: () => ({setView() {}, fitBounds() {}, removeLayer() {}}),
+                tileLayer: () => ({addTo() {}}),
+                icon: options => options,
+                divIcon: options => options,
+                marker: () => ({addTo() {return this;}, bindPopup() {return this;}, bindTooltip() {return this;}}),
+                featureGroup: () => ({getBounds() {return [];}})
+            };
+        '''
+        snapshot = '''(() => ({
+            source: document.getElementById('data-source-status').textContent,
+            rows: document.querySelectorAll('.offer-row').length,
+            offers: document.getElementById('stat-offers').textContent,
+            locations: Number(document.getElementById('stat-locations').textContent),
+            selected: document.getElementById('tab-BOTH').getAttribute('aria-selected'),
+            description: document.getElementById('data-description')?.textContent,
+            errors: window.testErrors
+        }))()'''
+        for has_description in (False, True):
+            with self.subTest(has_description=has_description), tempfile.TemporaryDirectory() as temp:
+                soup = BeautifulSoup((website / 'index.html').read_text(encoding='utf-8-sig'), 'html.parser')
+                for node in soup.select('script, link'):
+                    node.decompose()
+                if has_description:
+                    description = soup.new_tag('p', id='data-description')
+                    soup.body.append(description)
+                script = soup.new_tag('script')
+                script.string = (stub + '\nwindow.fetch = async () => ({ok:true,json:async () => ('
+                                 + json.dumps(demo) + ')});\n'
+                                 + (website / 'script.js').read_text(encoding='utf-8-sig'))
+                soup.body.append(script)
+                page = Path(temp) / 'startup-test.html'
+                page.write_text(str(soup), encoding='utf-8')
+                with edge_page(browser, 1440, 1000) as command:
+                    command('Page.navigate', {'url': page.as_uri()})
+                    command('Runtime.evaluate', {
+                        'expression': '''new Promise(resolve => { let tries = 0; const timer = setInterval(() => {
+                            const status = document.getElementById('data-source-status');
+                            if ((status && status.textContent !== 'Loading demo data...') || tries++ > 40) {
+                                clearInterval(timer); resolve();
+                            }
+                        }, 50); })''', 'awaitPromise': True,
+                    })
+
+                    def read_snapshot():
+                        result = command('Runtime.evaluate', {'expression': snapshot, 'returnByValue': True})
+                        return result['result']['value']
+
+                    initial = read_snapshot()
+                    self.assertEqual(initial['errors'], [])
+                    self.assertEqual(initial['source'], 'Demo data')
+                    self.assertEqual(initial['rows'], len(demo['offers']))
+                    self.assertEqual(initial['offers'], str(len(demo['offers'])))
+                    self.assertGreater(initial['locations'], 0)
+                    self.assertEqual(initial['selected'], 'true')
+                    if has_description:
+                        self.assertIn('fictional sample offers', initial['description'])
+                    command('Runtime.evaluate', {
+                        'expression': '''importOffers(new File([JSON.stringify({offers:[{
+                            title:'Local import', classification:{category:'ONLINE'}
+                        }]})], 'local.json', {type:'application/json'}))''',
+                        'awaitPromise': True,
+                    })
+                    imported = read_snapshot()
+                    self.assertEqual(imported['errors'], [])
+                    self.assertEqual(imported['source'], 'Imported local.json')
+                    self.assertEqual(imported['rows'], 1)
+                    self.assertEqual(imported['offers'], '1')
+                    self.assertEqual(imported['locations'], 0)
+                    self.assertEqual(imported['selected'], 'true')
+                    if has_description:
+                        self.assertIn('locally imported file', imported['description'])
+                    command('Runtime.evaluate', {'expression': 'loadDemo()', 'awaitPromise': True})
+                    self.assertEqual(read_snapshot(), initial)
+
     def test_category_tabs_map_actions_links_and_responsive_layout(self):
         browser = os.environ.get('WUSA_CHROMIUM_BROWSER') or shutil.which('msedge') or 'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe'
         if not Path(browser).exists():

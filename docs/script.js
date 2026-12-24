@@ -334,9 +334,12 @@ function showOffers(data, sourceLabel) {
             : allOffers.filter((offer) => isCategoryMatch(offer, count.dataset.count)).length;
     }
     document.getElementById('data-source-status').textContent = sourceLabel;
-    document.getElementById('data-description').textContent = sourceLabel === 'Demo data'
-        ? 'Exploring fictional sample offers. Import a JSON file to view your own offers.'
-        : 'Exploring your locally imported file. Your data has not been uploaded.';
+    const description = document.getElementById('data-description');
+    if (description) {
+        description.textContent = sourceLabel === 'Demo data'
+            ? 'Exploring fictional sample offers. Import a JSON file to view your own offers.'
+            : 'Exploring your locally imported file. Your data has not been uploaded.';
+    }
 
     selectCategory(selectedCategory);
 }
