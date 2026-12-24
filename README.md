@@ -12,7 +12,7 @@ The public demo uses fictional offers. No WUSA account, API key, or installation
 
 ## Project overview
 
-Student offers can be difficult to explore when they are presented as a list rather than by location. In the project the offer infomration was turned into a reference data displayed through an interactive map.
+Student offers can be difficult to explore when they are presented as a list rather than by location. In this project, student offer information was converted into georeferenced data and displayed through an interactive map.
 
 Developed as an independent University of Waterloo course project, with AI-assisted development. This is an unofficial student project, not an official WUSA service.
 
