@@ -6,13 +6,13 @@ An interactive web GIS application that helps University of Waterloo students ex
 
 The public demo uses fictional offers. No WUSA account, API key, or installation is required.
 
-![WUSA Rewards Map showing the searchable offer directory, grouped location markers, and a map of the University of Waterloo campus](assets/wusa-map-demo.jpg)
+![WUSA Rewards Map showing the searchable offer directory, grouped location markers, and a map of the University of Waterloo campus](assets/wusa-map-demo.png)
 
 *Public demo: five sample offers, three mapped offers, and two distinct locations.*
 
 ## Project overview
 
-Student offers can be difficult to explore when they are presented as a list rather than by location. This project demonstrates how offer information can be transformed into structured, geographically referenced data and displayed through an interactive map.
+Student offers can be difficult to explore when they are presented as a list rather than by location. In the project the offer infomration was turned into a reference data displayed through an interactive map.
 
 Developed as an independent University of Waterloo course project, with AI-assisted development. This is an unofficial student project, not an official WUSA service.
 
@@ -24,18 +24,6 @@ Developed as an independent University of Waterloo course project, with AI-assis
 - **Data processing:** A local Python scraper normalizes offer records, supports optional AI-assisted classification, and exports structured JSON.
 - **Local data import:** Import an offers JSON file into the browser without uploading it, or return to the fictional sample dataset.
 - **Deployment:** The front end is hosted with GitHub Pages and runs independently of the private scraper.
-
-## Data workflow
-
-```mermaid
-flowchart LR
-    A["Authorized offer data"] --> B["Python extraction and normalization"]
-    B --> C["Optional Gemini classification"]
-    C --> D["Nominatim geocoding"]
-    D --> E["Structured JSON"]
-    E --> F["Leaflet map and directory"]
-    G["Fictional demo JSON"] --> F
-```
 
 The scraper can also export data without classification, or geocode an existing offers file. Only offers with matched coordinates are displayed as markers. Online-only offers remain available in the directory.
 
@@ -53,7 +41,7 @@ The public site is a static demonstration; it does not scrape WUSA, connect to m
 | JSON | Structured data exchange between the pipeline and map |
 | GitHub Pages | Public demonstration hosting |
 
-## Try it locally
+## Try it yourself
 
 From the repository root, start a local server:
 
